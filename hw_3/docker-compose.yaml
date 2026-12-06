@@ -1,0 +1,81 @@
+services:
+  # MinIO
+  minio:
+    image: quay.io/minio/aistor/minio:latest
+    container_name: vyshbuild-minio
+    restart: unless-stopped
+    command: server /mnt/data --console-address ":9001" --license /minio.license
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+    volumes:
+      - ${HOME}/minio/data:/mnt/data
+      - ${HOME}/minio/minio.license:/minio.license:ro
+      - ${HOME}/minio/certs:/etc/minio/certs
+
+  # File Storing Service
+  file-storing-service:
+    build:
+      context: ./file-storing-service
+      dockerfile: Dockerfile
+    container_name: vyshbuild-store
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "6767"
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: vyshbuild-artifacts
+      MINIO_USE_SSL: "false"
+    ports:
+      - "6767:6767"
+    volumes:
+      - store-data:/app/storage
+    depends_on:
+      - minio
+
+  # File Analysis Service
+  file-analysis-service:
+    build:
+      context: ./file-analysis-service
+      dockerfile: Dockerfile
+    container_name: vyshbuild-analyzer
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "6768"
+      DATABASE_PATH: storage/analysis.db
+      FILE_STORING_URL: http://file-storing-service:6767
+      REQUEST_TIMEOUT_SECONDS: "30"
+    ports:
+      - "6768:6768"
+    volumes:
+      - analysis-data:/app/storage
+    depends_on:
+      - file-storing-service
+
+  # API Gateway
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: vyshbuild-gateway
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "6769"
+      FILE_STORING_URL: http://file-storing-service:6767
+      FILE_ANALYSIS_URL: http://file-analysis-service:6768
+      STORE_TIMEOUT_SECONDS: "5"
+      ANALYSIS_TIMEOUT_SECONDS: "35"
+      MAX_UPLOAD_SIZE_MB: "50"
+    ports:
+      - "6769:6769"
+    depends_on:
+      - file-storing-service
+      - file-analysis-service
+
+volumes:
+  store-data:
+  analysis-data:
